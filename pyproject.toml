@@ -11,6 +11,13 @@ description = "CHIMERApy is a python implmentation of the CHIMERA coronal hole d
 requires-python = ">=3.12"
 readme = { file = "README.rst", content-type = "text/x-rst" }
 license-files = ["licenses/LICENSE.rst"]
+classifiers = [
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: Implementation :: CPython",
+]
 dependencies = [
     'sunpy[net,map]>=6.1.0',
     'mahotas>=1.4.17',
