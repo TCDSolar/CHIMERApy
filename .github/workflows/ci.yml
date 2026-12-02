@@ -3,7 +3,6 @@ name: CI
 
 on:
   push:
-  pull_request:
     branches:
       - 'main'
       - '*.*'
@@ -13,6 +12,7 @@ on:
       - '!*dev*'
       - '!*pre*'
       - '!*post*'
+  pull_request:
   # Allow manual runs through the web UI
   workflow_dispatch:
   schedule:
