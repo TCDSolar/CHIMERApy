@@ -14,17 +14,17 @@ from chimerapy.chimera import calculate_area_map, filter_ch, generate_candidate_
 DATA_DIR = Path(__file__).parent / "data"
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def m171():
     return Map("https://jsoc1.stanford.edu/data/aia/synoptic/2016/10/31/H0200/AIA20161031_0232_0171.fits")
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def m193():
     return Map("https://jsoc1.stanford.edu/data/aia/synoptic/2016/10/31/H0200/AIA20161031_0232_0193.fits")
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def m211():
     return Map("https://jsoc1.stanford.edu/data/aia/synoptic/2016/10/31/H0200/AIA20161031_0232_0211.fits")
 
