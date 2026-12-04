@@ -11,9 +11,60 @@ from sunpy.map import Map, all_coordinates_from_map, coordinate_is_on_solar_disk
 
 from chimerapy import log
 
-__all__ = ["generate_candidate_mask", "calculate_area_map", "filter_ch", "extract_ch_properties", "chimera"]
+__all__ = ["byte_scale", "generate_candidate_mask", "calculate_area_map", "filter_ch", "extract_ch_properties", "chimera"]
 
-def generate_candidate_mask(m171, m193, m211):
+
+def byte_scale(data, lower, upper):
+    """
+    Scale floating-point intensities to unsigned bytes using CHIMERA's limits.
+
+    Parameters
+    ----------
+    data : `numpy.ndarray`
+        Input values with dtype `numpy.float32` or `numpy.float64`.
+    lower : `float`
+        Lower scaling limit. Values at or below this limit map to zero.
+    upper : `float`
+        Upper scaling limit. Values at or above this limit map to 255.
+        Must exceed ``lower`` after the limit conversion described below.
+
+    Returns
+    -------
+    scaled : `numpy.ndarray`
+        Array with the same shape as ``data`` and dtype `numpy.uint8`, with
+        values between 0 and 255. NaNs and negative infinity map to zero;
+        positive infinity maps to 255.
+
+    Notes
+    -----
+    This follows floating-point IDL
+    `BYTSCL <https://www.nv5geospatialsoftware.com/docs/BYTSCL.html>`_
+    scaling with a fixed maximum byte value of 255. Both limits are first
+    converted to single precision, as in the original CHIMERA source, and
+    then to the input array's dtype. The input precision is retained.
+
+    The scale factor ``255.9999 / (upper - lower)`` is calculated in double
+    precision and then converted to the input dtype. Subtraction of the
+    lower limit and multiplication by this factor use the input dtype.
+    Results are clipped to 0--255 and truncated to bytes. This operation
+    order matters at byte boundaries; rounding ``255 * normalised_data``
+    gives different results.
+
+    Examples
+    --------
+    >>> byte_scale(np.array([0.0, 0.5, 1.0]), 0.0, 1.0)
+    array([  0, 127, 255], dtype=uint8)
+    """
+    dtype = data.dtype.type
+    lower, upper = dtype(np.float32(lower)), dtype(np.float32(upper))
+    # IDL calculates the factor in double precision, then converts it to the
+    # input type before subtracting and multiplying. Reordering changes bins.
+    scale = dtype(255.9999 / (float(upper) - float(lower)))
+    scaled = np.clip((data - lower) * scale, 0, 255)
+    return np.where(np.isnan(scaled), 0, scaled).astype(np.uint8)
+
+
+def generate_candidate_mask(m171, m193, m211, *, byte_scaling=False):
     r"""
     Generate coronal hole candidate mask based image ratios.
 
@@ -25,6 +76,10 @@ def generate_candidate_mask(m171, m193, m211):
         This is the 193 Ångström UV map.
     m211 : `sunpy.map.Map`
         This is the 211 Ångström UV map.
+    byte_scaling : `bool`, optional
+        Scale clipped logarithmic intensities to integer bytes using IDL
+        BYTSCL before thresholding. Defaults to `False`, retaining continuous
+        scaling to 0--255.
 
     Returns
     -------
@@ -55,6 +110,12 @@ def generate_candidate_mask(m171, m193, m211):
 
     d211_clipped = np.clip(np.log10(m211.data), d211_min, d211_max)
     d211_clipped_scaled = ((d211_clipped - d211_min) / (d211_max - d211_min)) * 255
+
+    if byte_scaling:
+        # Promote bytes before ratios and addition (uint8 addition wraps).
+        d171_clipped_scaled = byte_scale(d171_clipped, d171_min, d171_max).astype(np.float32)
+        d193_clipped_scaled = byte_scale(d193_clipped, d193_min, d193_max).astype(np.float32)
+        d211_clipped_scaled = byte_scale(d211_clipped, d211_min, d211_max).astype(np.float32)
 
     with np.errstate(divide="ignore", invalid="ignore"):
         mask_171_211 = (d171_clipped_scaled / d211_clipped_scaled) >= (
@@ -209,7 +270,7 @@ def extract_ch_properties(filtered_regions, map_obj):
     return ch_props_table
 
 
-def chimera(m171, m193, m211):
+def chimera(m171, m193, m211, *, byte_scaling=False):
     r"""
     Run CHIMERA detection algorithm on input maps
 
@@ -221,12 +282,15 @@ def chimera(m171, m193, m211):
         193 Angstrom
     m211
         211 Angstrom
+    byte_scaling : `bool`, optional
+        Use IDL BYTSCL byte intensities before thresholding, as described in
+        `generate_candidate_mask`. Defaults to `False`.
 
     Returns
     -------
 
     """
-    ch_mask = generate_candidate_mask(m171, m193, m211)
+    ch_mask = generate_candidate_mask(m171, m193, m211, byte_scaling=byte_scaling)
     labeled_mask, filtered_regions = filter_ch(ch_mask, m171)
     coronal_holes = extract_ch_properties(filtered_regions, m171)
 

@@ -2,17 +2,19 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_array_equal
 
 import astropy.units as u
+from astropy.coordinates import SkyCoord
 from astropy.tests.helper import assert_quantity_allclose
 
-from sunpy.map import Map, all_coordinates_from_map
+from sunpy.coordinates import frames
+from sunpy.map import Map, all_coordinates_from_map, make_fitswcs_header
 
-from chimerapy.chimera import calculate_area_map, filter_ch, generate_candidate_mask
+from chimerapy.chimera import byte_scale, calculate_area_map, chimera, filter_ch, generate_candidate_mask
 
 DATA_DIR = Path(__file__).parent / "data"
-
+RANGES = [(1.2, 3.9), (1.4, 3.0), (0.8, 2.7)]
 
 @pytest.fixture(scope="module")
 def m171():
@@ -84,3 +86,55 @@ def test_filter_by_area_position(m171, pos):
         expected_area *= 0.5  # half behind the limb
         rtol = 0.10  # more error as area per pixel is huge
     assert_quantity_allclose(regions[0].surface_area, expected_area, rtol=rtol)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize(("lower", "upper"), RANGES)
+def test_byte_scale_endpoints(dtype, lower, upper):
+    logs = np.array([-np.inf, lower - 1, lower, upper, upper + 1, np.inf, np.nan], dtype=dtype)
+    actual = byte_scale(logs, lower, upper)
+    assert actual.dtype == np.uint8
+    assert_array_equal(actual, [0, 0, 0, 255, 255, 255, 0])
+
+
+@pytest.fixture
+def maps():
+    # Includes 0/0, nonzero/0, clipping, and byte sums greater than 255.
+    intensities = np.array(
+        [
+            [153, 2, 16, 67, 59, 4, 56, 11],
+            [10, 318, 18, 38, 49, 49, 4, 63],
+            [10, 92, 3, 960, 207, 18, 8, 15],
+        ], dtype=np.float64,
+    ).reshape(3, 2, 4)
+    center = SkyCoord(
+        0 * u.arcsec, 0 * u.arcsec,
+        frame=frames.Helioprojective, observer="earth", obstime="2018-12-16",
+    )
+    result = []
+    for data, exposure in zip(intensities, [2, 3, 4], strict=True):
+        header = make_fitswcs_header(data, center, scale=[1, 1] * u.arcsec / u.pix, exposure=exposure * u.s)
+        result.append(Map(data * exposure, header))
+    return result
+
+
+def test_candidate_byte_scaling(maps):
+    # Hand-checked bytes in 171/193/211 order:
+    # [93, 0, 0, 59, 54, 0, 51, 0]
+    # [ 0,176,0, 28, 46,46,  0,63]
+    # [26,156,0,255,204,61, 13,50]
+    # At index 3, 255 + 28 must remain 283, not wrap to 27.
+    expected_byte = np.array([[True, False, False, False], [False, False, True, False]])
+    expected_continuous = np.array([[True, False, True, False], [False, False, True, False]])
+    assert_array_equal(generate_candidate_mask(*maps, byte_scaling=True), expected_byte)
+    assert_array_equal(generate_candidate_mask(*maps), expected_continuous)
+    assert_array_equal(generate_candidate_mask(*maps, byte_scaling=False), expected_continuous)
+
+
+@pytest.mark.parametrize("byte_scaling", [False, True])
+def test_chimera_byte_scaling(maps, byte_scaling):
+    candidate, labels, properties = chimera(*maps, byte_scaling=byte_scaling)
+    assert_array_equal(candidate, generate_candidate_mask(*maps, byte_scaling=byte_scaling))
+    # These tiny regions are below the default minimum area.
+    assert not labels.any()
+    assert len(properties) == 0
