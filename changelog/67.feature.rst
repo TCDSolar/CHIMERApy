@@ -1,0 +1,1 @@
+Add `chimerapy.chimera.byte_scale` and an opt-in ``byte_scaling`` argument to `chimerapy.chimera.generate_candidate_mask` and `chimerapy.chimera.chimera` to apply IDL BYTSCL byte scaling before EUV thresholding. The default continuous scaling is unchanged.
